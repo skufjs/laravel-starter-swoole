@@ -1,71 +1,79 @@
-# Laravel Boilerplate (Laravel Octane + Swoole + PostgreSQL + Redis)
+# Laravel Boilerplate (Swoole + PostgreSQL + Redis)
 
-Этот репозиторий представляет собой **универсальный boilerplate** для развертывания Laravel-проектов с использованием **Laravel Octane** и **Swoole** в Docker-окружении.
+Универсальный boilerplate для проектов, где **Laravel** сам отдаёт страницы: **Blade, Livewire или Inertia + Vue**. Всё работает в Docker.
 
 ## 🚀 Основные возможности
 
-*   **Высокая производительность:** Приложение работает через **Swoole HTTP Server** без отдельного Nginx/Apache и без повторного bootstrap Laravel на каждый запрос.
 *   **Современный стек:**
-    *   **PHP 8.5 (Alpine)** — свежая версия PHP с готовым runtime для Laravel Octane.
-    *   **Swoole** — встроенный HTTP-сервер и менеджер persistent workers + coroutines для Octane.
-    *   **PostgreSQL 18.2** — основная база данных.
-    *   **Redis 8.6** — кеш, очереди и сессии.
-    *   **Node.js 24** — для сборки фронтенда (Vite) с поддержкой Hot Module Replacement (HMR).
-*   **Разделение окружений:** Готовые конфигурации для **Development** (монтирование кода, HMR, pgAdmin) и **Production** (multi-stage сборка, immutable image, отдельные queue/scheduler-сервисы).
-*   **Инструменты разработки:**
-    *   **pgAdmin 4** — веб-интерфейс для PostgreSQL (только в dev).
-    *   **Xdebug** — предустановлен и включается через `.env`.
-    *   **Makefile** — автоматизация сборки, запуска, логов, artisan-команд и операций Swoole Octane.
-*   **Production Ready:** Отдельные compose-конфигурации для локального production-запуска и дальнейшей интеграции в CI/CD или Dokploy.
+    *   **Laravel 13** на **PHP 8.5** и **Octane с Swoole** — код остаётся в памяти между запросами, поэтому ответы быстрее.
+    *   **Node.js 24 и Vite** — правки фронтенда сразу видны в браузере (HMR).
+    *   **PostgreSQL 18.7** — основная база данных.
+    *   **Redis 8.12** — кеш, сессии и очередь.
+*   **Любой фронтенд Laravel:** Blade, Livewire с Flux, Inertia + Vue. Официальные стартовые наборы собираются без доработок.
+*   **SSR для Inertia** — по желанию: отдельный контейнер, чтобы страницы видели поисковики.
+*   **Очередь и планировщик** — отдельные контейнеры.
+*   **Разделение окружений:** **Development** (правки видны сразу, pgAdmin, Xdebug) и **Production** (multi-stage сборка, только рабочие зависимости, запуск не от root).
+*   **Миграции отдельным шагом:** в production выполняются один раз перед запуском новой версии.
+*   **Загруженные файлы не пропадают** при деплое: они лежат в отдельном томе.
+
+## 🎯 Для каких проектов
+
+| Что делаете | Что брать |
+|---|---|
+| Сайт или приложение без мобильного клиента | **`laravel-starter-swoole` (этот)** |
+| API нужен ещё и мобильному приложению или боту | `laravel-starter-swoole-vue` |
+| То же, но сайт должны находить поисковики | `laravel-starter-swoole-nuxt` |
+
+Каким будет фронтенд, решаете при создании проекта:
+
+| Фронтенд | Кому подходит |
+|---|---|
+| **Blade** | Простые сайты и админки, где мало интерактивного |
+| **Livewire** | Интерактивные страницы на PHP, почти без JavaScript |
+| **Inertia + Vue** | Интерфейс на Vue, а маршруты и контроллеры — обычные, Laravel |
+
+Octane держит приложение в памяти, и к коду есть требования: см. «Особенности Octane» в [SETUP.md](SETUP.md). Не уверены, что он нужен, — берите `laravel-starter-nginx-uds`.
 
 ## 📂 Структура проекта
 
-*   `docker/` — Dockerfile и конфигурационные файлы PHP.
-*   `docker-compose.yml` — базовая конфигурация сервисов и разработка.
-*   `docker-compose.prod.yml` — прод-конфигурация сервисов.
-*   `docker-compose.prod.local.yml` — настройки для локального запуска продакшена.
+*   `docker/` — Dockerfile и настройки сервисов.
+*   `docker-compose.yml` — разработка.
+*   `docker-compose.prod.yml` — production на сервере.
+*   `docker-compose.prod.local.yml` — добавка для запуска production на своей машине.
 *   `Makefile` — главный пульт управления проектом.
+
+Это не готовое приложение: файлы копируются в новый проект.
 
 ## 🛠 Быстрый старт (Development)
 
-1.  Клонируйте репозиторий в корень вашего Laravel-проекта.
-2.  Установите и настройте Laravel Octane под Swoole:
-    ```bash
-    composer require laravel/octane
-    php artisan octane:install
-    ```
-3.  Настройте файлы окружения:
+1.  Создайте проект Laravel — шаг 1 в [SETUP.md](SETUP.md).
+2.  Скопируйте в папку проекта файлы boilerplate — шаг 2 в [SETUP.md](SETUP.md).
+3.  Настройте окружение и запустите:
     ```bash
     cp .env.example .env
-    ```
-    *(Убедитесь, что параметры БД, Redis и Octane в `.env` соответствуют именам сервисов в docker-compose.)*
-4.  Запустите полную инициализацию:
-    ```bash
     make setup
     ```
-    Эта команда соберет образы, запустит контейнеры, установит зависимости (Composer & NPM), создаст `APP_KEY`, выполнит миграции и настроит права доступа.
 
 ## 💻 Основные команды (Makefile)
 
-*   `make up` — запустить проект в dev-режиме.
-*   `make up-prod` — запустить проект в prod-режиме локально.
-*   `make down` — остановить контейнеры.
-*   `make setup` — полная инициализация проекта.
-*   `make artisan CMD="migrate"` — выполнить artisan-команду.
-*   `make shell` — войти в консоль app-контейнера.
-*   `make shell-redis` — проверить доступность Redis.
-*   `make npm-dev` — подключиться к Vite dev server.
-*   `make swoole-reload` — перезагрузить воркеры Swoole после изменения PHP-кода.
-*   `make swoole-status` — проверить состояние Swoole Octane.
-*   `make info` — показать информацию о портах и сервисах.
-*   `make logs` — просмотр логов всех сервисов.
+*   `make up` / `make down` — запустить и остановить проект.
+*   `make up-prod` — запустить production локально.
+*   `make artisan CMD="make:model Post -mc"` — выполнить команду artisan.
+*   `make migrate` — выполнить миграции.
+*   `make composer-require PACKAGE=vendor/package` — установить пакет Laravel.
+*   `make npm-require PACKAGE=@vueuse/core` — установить пакет для фронтенда.
+*   `make test`, `make lint` — тесты и стиль кода.
+*   `make logs-app`, `make logs-node`, `make logs-queue` — логи.
+*   `make shell` — войти в контейнер приложения.
+*   `make validate` — проверить, что всё отвечает.
+*   `make help` — все команды.
 
 ## 🔗 Доступы (Default)
 
-*   **Web-сайт:** [http://localhost:8050](http://localhost:8050)
-*   **pgAdmin:** [http://localhost:8080](http://localhost:8080)
-*   **Postgres:** `localhost:5432` (снаружи, если не переопределено в `.env`)
-*   **Redis:** `localhost:6379` (снаружи, если не переопределено в `.env`)
+*   **Сайт:** [http://localhost:8050](http://localhost:8050)
+*   **pgAdmin:** [http://localhost:8080](http://localhost:8080) — `admin@example.com` / `admin`
+*   **PostgreSQL:** `localhost:5432` — `postgres` / `password`
+*   **Redis:** `localhost:6379` — пароль `password`
 
 ---
 *Подробная инструкция по установке и настройке находится в [SETUP.md](SETUP.md).*

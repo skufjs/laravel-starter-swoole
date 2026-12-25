@@ -1,6 +1,6 @@
 # Инструкция по работе с Laravel Boilerplate
 
-Этот boilerplate предназначен для быстрого развертывания Laravel-проекта с архитектурой **Laravel Octane + Swoole + PostgreSQL 18.2 + Redis 8.6**.
+Boilerplate для быстрого старта проекта на **Laravel + Swoole + PostgreSQL 18.7 + Redis 8.12**.
 
 ---
 
@@ -10,51 +10,46 @@
 2. [Структура проекта](#структура-проекта)
 3. [Быстрый старт (Development)](#быстрый-старт-development)
 4. [Работа с окружениями](#работа-с-окружениями)
-5. [Команды Makefile](#команды-makefile)
-6. [Тестирование](#тестирование)
-7. [Production-деплой](#production-деплой)
-8. [Архитектура Docker](#архитектура-docker)
-9. [Конфигурация сервисов](#конфигурация-сервисов)
-10. [Swoole / Octane особенности](#swoole--octane-особенности)
-11. [Troubleshooting](#troubleshooting)
+5. [Фронтенд: Blade, Livewire, Inertia + Vue](#фронтенд-blade-livewire-inertia--vue)
+6. [SSR для Inertia](#ssr-для-inertia)
+7. [Очередь и расписание](#очередь-и-расписание)
+8. [Особенности Octane](#особенности-octane)
+9. [Команды Makefile](#команды-makefile)
+10. [Тестирование](#тестирование)
+11. [Production-деплой](#production-деплой)
+12. [Архитектура Docker](#архитектура-docker)
+13. [Конфигурация сервисов](#конфигурация-сервисов)
+14. [Troubleshooting](#troubleshooting)
 
 ---
 
 ## Для каких приложений подходит
 
-### ✅ Высоконагруженные API
-Swoole особенно хорошо подходит для REST / GraphQL API, микросервисов и других приложений с высоким числом запросов благодаря coroutines и persistent workers.
+- **Сайты и приложения, где страницы отдаёт сам Laravel:** Blade, Livewire, Inertia + Vue.
+- **Админки, CRM, личные кабинеты, SaaS.**
+- **Публичные сайты:** Blade и Livewire поисковики видят сразу, для Inertia включите SSR.
 
-### ✅ Blade-based приложения
-Классический Laravel: Blade templates, server-side rendering, Tailwind/Bootstrap.
-**Примеры:** CRM, админки, корпоративные сайты, SaaS-панели, internal tools.
-
-### ✅ Laravel + Livewire / Inertia
-Frontend внутри Laravel: Livewire, Inertia + Vue/React. JS живет в `resources/`, Vite используется для сборки ассетов.
-
-### ✅ API-only backend
-Laravel как REST / GraphQL API без UI. Один HTTP-сервис, простая Docker-модель, отдельные контейнеры для очередей и планировщика.
-
-**Итог:** подходит для Blade, Livewire, Inertia, API-only, Admin panels, Small-medium SaaS и high-load API, где нужен прирост производительности без отдельного frontend web server.
+Если API нужен ещё и мобильному приложению, берите `laravel-starter-swoole-vue` или `laravel-starter-swoole-nuxt`: там Laravel и сайт разделены.
 
 ---
 
 ## Структура проекта
 
 ```text
+├── config/trustedproxy.php           # Доверие к прокси: https и адрес посетителя
+├── config/octane.php                 # Настройки Octane
 ├── docker/
-│   ├── php.Dockerfile            # Multi-stage: development -> production
-│   └── php/
-│       ├── php.ini               # PHP конфиг для разработки
-│       └── php.prod.ini          # PHP конфиг для production
-├── docker-compose.yml            # Базовая конфигурация сервисов и разработка
-├── docker-compose.prod.yml       # Прод-конфигурация сервисов
-├── docker-compose.prod.local.yml # Prod: локальный запуск с --env-file .env.production
-├── .dockerignore                 # Исключения из контекста сборки
-├── .env.docker                   # Шаблон Docker-переменных для .env
-├── .env.production.example       # Пример production-переменных
-├── Makefile                      # Автоматизация всех операций
-└── README.md / SETUP.md          # Основная документация по проекту
+│   ├── Dockerfile                    # Все образы: PHP, Node, SSR
+│   └── php/                          # php.ini и php.prod.ini
+├── docker-compose.yml                # Разработка
+├── docker-compose.prod.yml           # Production (сервер, Dokploy)
+├── docker-compose.prod.local.yml     # Добавка к prod: открытый порт на своей машине
+├── .dockerignore                     # Что не попадает в образы
+├── .env.example                      # Готовый .env для разработки
+├── .env.docker                       # Docker-переменные, если .env в проекте уже есть
+├── .env.production.example           # Пример production-переменных
+├── Makefile                          # Все команды
+└── README.md / SETUP.md              # Документация
 ```
 
 ---
@@ -63,456 +58,401 @@ Laravel как REST / GraphQL API без UI. Один HTTP-сервис, про�
 
 ### Предварительные требования
 
-- **Docker** >= 24.0 и **Docker Compose** >= 2.20
-- **Git**
-- **Composer** и **PHP CLI** для первоначальной установки Laravel/Octane
+- **Docker** и **Docker Compose** >= 2.24
+- **PHP 8.3+** и **Composer** — только чтобы создать проект (шаг 1)
+- **Make** и **Git**
 
-### Шаг 1. Создание Laravel-проекта
+### Шаг 1. Создание проекта Laravel
+
+Выберите фронтенд и выполните одну из трёх команд:
 
 ```bash
+# Blade: чистый Laravel
 composer create-project laravel/laravel my-project
+
+# Inertia + Vue: вход, регистрация и профиль уже готовы
+composer create-project --stability=dev laravel/vue-starter-kit my-project dev-main
+
+# Livewire + Flux: вход, регистрация и профиль уже готовы
+composer create-project --stability=dev laravel/livewire-starter-kit my-project dev-main
+```
+
+Затем:
+
+```bash
 cd my-project
-```
-
-### Шаг 2. Установка Laravel Octane
-
-```bash
+composer config platform.php 8.5.14
 composer require laravel/octane
-php artisan octane:install
+composer update
+rm -rf database/database.sqlite node_modules
+git init
 ```
 
-Команда `octane:install` добавляет Swoole-поддержку в проект Laravel. Swoole — это PHP-расширение (C-extension), а не отдельный бинарный файл. Оно уже установлено в Docker-образе из этого boilerplate. Локально устанавливать Swoole не нужно — всё работает внутри контейнера.
+- **`dev-main` обязательно:** без него Composer поставит старую версию набора, для Laravel 12.
+- `composer config platform.php` и `composer update` подбирают пакеты под PHP из контейнера, даже если на компьютере другая версия.
+- `octane:install` выполнять не нужно: всё, что он создаёт, уже есть в boilerplate и в образе.
+- `rm` убирает SQLite (база здесь PostgreSQL) и пакеты npm, установленные для вашей системы: в контейнере они свои.
 
-### Шаг 3. Копирование файлов boilerplate
+### Шаг 2. Копирование файлов boilerplate
 
-Скопируйте в корень Laravel-проекта:
-- Папку `docker/`
-- Файлы `docker-compose.yml`, `docker-compose.prod.yml`, `docker-compose.prod.local.yml`
-- Файлы `Makefile`, `.dockerignore`, `.env.docker`, `.env.production.example`
-
-### Шаг 4. Настройка конфигурационных файлов Laravel
-
-#### Настройка Octane
-
-В `config/octane.php` измените строку:
-
-```php
-'server' => env('OCTANE_SERVER', 'roadrunner'),
-```
-
-на:
-
-```php
-'server' => env('OCTANE_SERVER', 'swoole'),
-```
-
-После секции `Force HTTPS` добавьте:
-
-```php
-/*
-|--------------------------------------------------------------------------
-| Octane State File
-|--------------------------------------------------------------------------
-|
-| Octane stores process IDs and runtime server state in this file. Keeping
-| it under storage/framework avoids coupling the runtime state to log storage.
-|
-*/
-
-'state_file' => env('OCTANE_STATE_FILE', storage_path('framework/octane-server-state.json')),
-```
-
-#### Удаление лишних файлов
-
-Laravel по умолчанию создает `database/database.sqlite`. В этом стеке используется PostgreSQL, поэтому удалите файл и добавьте маску в `.gitignore`:
+Выполните в папке проекта:
 
 ```bash
-rm database/database.sqlite
+rsync -a --exclude .git --exclude .gitignore --exclude .idea --exclude .claude --exclude .DS_Store \
+  --exclude .env --exclude .env.production --exclude '/*.md' \
+  ~/WorkSpace/boilerplates/laravel/laravel-starter-swoole/ ./
 ```
 
-Добавьте в `.gitignore`:
+Команда добавит новые файлы и заменит один файл Laravel — `.env.example`.
 
-```text
-database/*.sqlite
+### Шаг 3. Настройка .env
+
+```bash
+cp .env.example .env
 ```
 
-#### Обновление fallback-значений конфигурации
+Файл один на всё: его читают и Laravel, и Docker Compose. Значения для разработки уже готовы. Если порт занят другим проектом, поменяйте его в начале файла.
 
-Laravel хранит дефолтные значения подключений в `config/`. По умолчанию они указывают на `sqlite`, файловые сессии и файловый кеш. Для корректной работы в случае проблем с `.env` замените их на значения, соответствующие этому стеку:
-
-**`config/database.php`**
-```php
-'default' => env('DB_CONNECTION', 'pgsql'),
-```
-
-**`config/queue.php`**
-```php
-'default' => env('QUEUE_CONNECTION', 'redis'),
-// ...
-'batching' => [
-    'database' => env('DB_CONNECTION', 'pgsql'),
-],
-'failed' => [
-    'database' => env('DB_CONNECTION', 'pgsql'),
-],
-```
-
-**`config/cache.php`**
-```php
-'default' => env('CACHE_STORE', 'redis'),
-```
-
-**`config/session.php`**
-```php
-'driver' => env('SESSION_DRIVER', 'redis'),
-```
-
-> **Примечание:** Миграция `create_cache_table` создает таблицу `cache` в БД, но при `CACHE_STORE=redis` она не используется. Ее можно удалить для чистоты или оставить как fallback.
-
----
-
-### Шаг 5. Настройка .env
-
-Откройте `.env` и внесите изменения:
-
-```dotenv
-# --- Замените стандартные значения ---
-DB_CONNECTION=pgsql
-DB_HOST=laravel-postgres-sw
-DB_PORT=5432
-DB_DATABASE=laravel
-DB_USERNAME=postgres
-DB_PASSWORD=root
-
-REDIS_CLIENT=phpredis
-REDIS_HOST=laravel-redis-sw
-REDIS_PORT=6379
-REDIS_PASSWORD=password
-
-QUEUE_CONNECTION=redis
-SESSION_DRIVER=redis
-CACHE_STORE=redis
-
-OCTANE_SERVER=swoole
-
-# --- Добавьте в конец файла (из .env.docker) ---
-PGADMIN_DEFAULT_EMAIL=admin@example.com
-PGADMIN_DEFAULT_PASSWORD=admin
-
-APP_PORT=8050
-DB_FORWARD_PORT=5432
-REDIS_FORWARD_PORT=6379
-PGADMIN_PORT=8080
-
-XDEBUG_MODE=off
-XDEBUG_START=no
-XDEBUG_CLIENT_HOST=host.docker.internal
-
-OCTANE_STATE_FILE=/var/www/laravel/storage/framework/octane-server-state.json
-SWOOLE_WORKERS=2
-SWOOLE_TASK_WORKERS=2
-SWOOLE_MAX_REQUESTS=250
-
-APP_BASE_PATH=/var/www/laravel
-```
-
-### Шаг 6. Запуск
+### Шаг 4. Запуск
 
 ```bash
 make setup
 ```
 
-Эта команда автоматически:
-1. Соберет Docker-образы
-2. Запустит все контейнеры (Swoole app, PostgreSQL, Redis, Queue Worker, Scheduler, Node HMR, pgAdmin)
-3. Установит зависимости (Composer + NPM)
-4. Сгенерирует `APP_KEY`
-5. Запустит миграции
-6. Настроит права доступа
+Эта команда:
+1. соберёт образы и установит зависимости Composer и npm;
+2. создаст `APP_KEY`, если его ещё нет;
+3. запустит контейнеры и дождётся их готовности;
+4. выполнит `storage:link` и миграции.
 
 **Готово!** Проект доступен:
 - **Сайт:** http://localhost:8050
 - **pgAdmin:** http://localhost:8080
-- **Vite HMR:** http://localhost:5173
+
+В наборах Inertia и Livewire после регистрации нужно подтвердить почту. В разработке письма не отправляются: ссылку ищите в конце `storage/logs/laravel.log`.
+
+В pgAdmin при добавлении сервера укажите host `laravel-postgres-sw`, порт `5432`, а логин и пароль — из `.env`.
 
 ---
 
 ## Работа с окружениями
 
-### Development (по умолчанию)
+### Development
 
 ```bash
 make up          # Запустить
 make down        # Остановить
-make restart     # Перезапустить
 make logs        # Логи всех сервисов
 ```
 
-Особенности dev-режима:
-- Код монтируется из хоста
-- Vite HMR для горячей перезагрузки фронтенда
-- pgAdmin для управления БД
-- Порты PostgreSQL и Redis проброшены наружу для IDE/GUI-клиентов
-- Xdebug установлен в dev-образе и включается через `.env`
-- В dev-режиме контейнер запускается с флагом `--watch`, который автоматически перезагружает воркеры при изменении PHP-файлов. Если автоматическая перезагрузка не срабатывает — `make swoole-reload`
+- Код монтируется с хоста: правка PHP видна при следующем запросе, а правка CSS, JS и Vue — сразу, без перезагрузки страницы (HMR). Для этого Octane в разработке перезапускает процесс после каждого запроса.
+- Очередь и расписание тоже замечают правки сами.
+- **Vite запускать не нужно:** он работает в контейнере `laravel-node-sw`. Порт 5173 нужен ему, сайт открывайте на 8050.
+- `node_modules` живут в томе Docker, а не в папке проекта. Новый пакет ставьте через `make npm-require PACKAGE=...`. После `git pull` с новыми зависимостями выполните `make composer-install` и `make npm-install`.
+- Чтобы редактор видел типы, выполните на хосте `npm install`.
+- Порты Vite, PostgreSQL, Redis и pgAdmin открыты только для вашей машины.
+- После правки `.env` выполните `make up`.
 
-### Production
+**Xdebug.** Поставьте в `.env` `XDEBUG_MODE=debug` и `XDEBUG_START=yes`, затем `make up`. В PhpStorm слушайте порт 9003 и сопоставьте папку проекта с `/var/www/laravel`.
+
+### Production на своей машине
 
 ```bash
+make down
 cp .env.production.example .env.production
+make key         # напечатает ключ: впишите его в APP_KEY
 make up-prod
 ```
 
-Особенности prod-режима:
-- Локальный production-запуск через `docker-compose.prod.local.yml`
-- `php.prod.ini` с production-настройками PHP
-- `composer install --no-dev --optimize-autoloader` выполняется при сборке production-образа
-- При старте app-контейнера выполняются `php artisan optimize:clear` и `php artisan migrate --force`
-- Queue Worker и Scheduler работают отдельными сервисами
-- Переменные Laravel и Swoole передаются через `.env.production`
+- Код и собранный фронтенд лежат внутри образа, пакетов для разработки в нём нет, процесс работает не от root.
+- `make up-prod` сам пересобирает образы после правок кода.
+- Миграции выполняет отдельный контейнер `laravel-migrate-sw` и завершается. Приложение ждёт его.
+- Наружу открыт только порт сайта.
+- Данные лежат в отдельных томах, с базой разработки они не смешиваются.
+- Laravel видит только переменные, перечисленные в начале `docker-compose.prod.yml`. Нужна новая — допишите её туда.
+
+---
+
+## Фронтенд: Blade, Livewire, Inertia + Vue
+
+### Blade
+
+Страницы — в `resources/views/`, стили и скрипты — в `resources/css` и `resources/js`. Подключаются в шаблоне через `@vite(['resources/css/app.css', 'resources/js/app.js'])`.
+
+### Livewire
+
+В стартовом наборе Livewire и компоненты Flux уже установлены. В чистый проект Laravel Livewire добавляется одной командой:
+
+```bash
+make composer-require PACKAGE=livewire/livewire
+make artisan CMD="make:livewire counter"
+```
+
+### Inertia + Vue
+
+Маршруты и контроллеры — обычные, но вместо Blade контроллер возвращает страницу Vue:
+
+```php
+return Inertia::render('posts/Index', ['posts' => Post::latest()->get()]);
+```
+
+Страница — файл `resources/js/pages/posts/Index.vue`, данные приходят в `props`. API и `fetch` не нужны.
+
+**Wayfinder** создаёт функции TypeScript для маршрутов Laravel, чтобы не писать адреса руками. Файлы появляются сами в `resources/js/routes` и `resources/js/actions`, в git они не попадают. Для этого в контейнере Node есть ещё и PHP.
+
+### Переменные `VITE_*`
+
+Vite вписывает их в код при сборке, и их видит любой посетитель: секреты в них не кладите. `VITE_APP_NAME` уже настроена. Новую для production добавьте в три места: `ARG` в стадии `frontend-build` файла `docker/Dockerfile`, `args` в `docker-compose.prod.yml` и значение в `.env.production`.
+
+---
+
+## SSR для Inertia
+
+Без SSR страницы Inertia рисует браузер, и в исходном HTML их нет. Для кабинета и админки это не важно, а для публичных страниц, которые должны находить поисковики, включите SSR: HTML будет готовить отдельный сервер на Node. Blade и Livewire это не нужно.
+
+1. В `config/inertia.php` удалите весь блок `'ssr' => [...]`. Тогда настройки SSR будут браться из `.env`.
+2. Для разработки поставьте в `.env` `INERTIA_SSR_ENABLED=true` и выполните `make up`.
+3. Для production уберите `#` перед двумя строками в `.env.production` и выполните `make up-prod`:
+
+```dotenv
+COMPOSE_PROFILES=ssr
+INERTIA_SSR_ENABLED=true
+```
+
+Проверка: в исходном коде страницы (`curl -s http://localhost:8050/login`) есть её текст.
+
+- **`window` и `localStorage`** на сервере нет: обращайтесь к ним в `onMounted`.
+- **Если сервер SSR упал,** сайт продолжает работать: страницу нарисует браузер.
+- Логи — `make logs-ssr-prod`, в разработке — `make logs-node`.
+
+---
+
+## Очередь и расписание
+
+Очередь (`laravel-queue-sw`) и планировщик (`laravel-scheduler-sw`) — отдельные контейнеры с тем же образом, что и приложение. Запускать `queue:work` и `schedule:work` руками не нужно.
+
+- **В production после ошибки** задача повторяется до трёх раз, на одну попытку даётся 50 секунд. Нужно больше — поднимите в `docker-compose.prod.yml` `--timeout` и `stop_grace_period` очереди и `retry_after` в `config/queue.php`. Порядок такой: `--timeout` меньше `retry_after`.
+- **Не хватает одной очереди** — запустите несколько копий в Dokploy или через `docker compose up --scale`. Планировщик держите в одной копии.
+
+---
+
+## Особенности Octane
+
+Обычно PHP запускает приложение заново на каждый запрос. Octane запускает его один раз и держит в памяти.
+
+- **Данные одного запроса могут попасть в другой.** Не храните пользователя, корзину или `Request` в `static`-свойствах и в `singleton`. Вместо `singleton` берите `scoped`: он живёт один запрос.
+- **Утечки памяти копятся.** Поэтому в production процесс перезапускается после 500 запросов: `OCTANE_MAX_REQUESTS` в `.env.production`.
+- **Число процессов** — `OCTANE_WORKERS`, по умолчанию 4. Столько запросов выполняется одновременно.
+- **В разработке таких ошибок не видно:** процесс перезапускается после каждого запроса. Проверяйте важное через `make up-prod`.
+- **Наибольший размер запроса** Swoole задаёт сам: `package_max_length` в `config/octane.php`.
+- Ещё о Swoole — в [RULES.md](RULES.md) и [SWOOLE.md](SWOOLE.md).
 
 ---
 
 ## Команды Makefile
 
+`make` или `make help` покажет весь список.
+
 ### Управление контейнерами
 
-| Команда               | Описание                         |
-|-----------------------|----------------------------------|
-| `make up`             | Запустить проект (dev)           |
-| `make up-prod`        | Запустить проект (prod)          |
-| `make down`           | Остановить dev-контейнеры        |
-| `make down-prod`      | Остановить prod-контейнеры       |
-| `make restart`        | Перезапустить контейнеры         |
-| `make build`          | Собрать образы                   |
-| `make rebuild`        | Пересобрать dev-образы без кэша  |
-| `make rebuild-prod`   | Пересобрать prod-образы без кэша |
-| `make status`         | Статус контейнеров               |
-| `make clean`          | Удалить контейнеры и тома        |
-| `make clean-all`      | Полная очистка dev (+ образы)    |
-| `make dev-reset`      | Сброс среды разработки           |
-| `make clean-prod`     | Удалить prod-контейнеры и тома   |
-| `make clean-all-prod` | Полная очистка prod (+ образы)   |
-| `make prod-reset`     | Сброс prod-среды                 |
+| Команда | Описание |
+|---|---|
+| `make setup` | Полная инициализация проекта с нуля |
+| `make key` | Напечатать новый APP_KEY для .env.production |
+| `make up` | Запустить контейнеры (Dev) |
+| `make up-prod` | Собрать и запустить контейнеры (Prod) |
+| `make down` | Остановить контейнеры |
+| `make down-prod` | Остановить контейнеры (Prod) |
+| `make restart` | Перезапустить контейнеры |
+| `make build` | Собрать образы (Dev) |
+| `make build-prod` | Собрать образы (Prod) |
+| `make rebuild` | Пересобрать образы без кэша (Dev) |
+| `make rebuild-prod` | Пересобрать prod образы без кэша |
+| `make status` | Статус контейнеров |
+| `make status-prod` | Статус контейнеров (Prod) |
+| `make clean` | Удалить контейнеры и тома |
+| `make clean-all` | Полная очистка (контейнеры, образы, тома) |
+| `make clean-prod` | Удалить prod контейнеры и тома |
+| `make clean-all-prod` | Полная очистка prod (контейнеры, образы, тома) |
+| `make dev-reset` | Сброс среды разработки |
+| `make prod-reset` | Сброс prod среды |
 
 ### Логи
 
-| Команда                    | Описание                 |
-|----------------------------|--------------------------|
-| `make logs`                | Все dev-сервисы          |
-| `make logs-prod`           | Все prod-сервисы         |
-| `make logs-app`            | Swoole                   |
-| `make logs-app-prod`       | Swoole (prod)            |
-| `make logs-postgres`       | PostgreSQL               |
-| `make logs-postgres-prod`  | PostgreSQL (prod)        |
-| `make logs-redis`          | Redis                    |
-| `make logs-redis-prod`     | Redis (prod)             |
-| `make logs-queue`          | Queue Worker             |
-| `make logs-queue-prod`     | Queue Worker (prod)      |
-| `make logs-scheduler`      | Scheduler                |
-| `make logs-scheduler-prod` | Scheduler (prod)         |
-| `make logs-node`           | Node (HMR)               |
-| `make logs-pgadmin`        | pgAdmin                  |
+| Команда | Описание |
+|---|---|
+| `make logs` | Показать логи всех сервисов |
+| `make logs-prod` | Показать логи всех сервисов (Prod) |
+| `make logs-app` | Просмотр логов приложения |
+| `make logs-app-prod` | Просмотр логов приложения (Prod) |
+| `make logs-node` | Просмотр логов Node.js (Vite) |
+| `make logs-ssr-prod` | Просмотр логов SSR для Inertia (Prod) |
+| `make logs-queue` | Просмотр логов очереди |
+| `make logs-queue-prod` | Просмотр логов очереди (Prod) |
+| `make logs-scheduler` | Просмотр логов планировщика |
+| `make logs-scheduler-prod` | Просмотр логов планировщика (Prod) |
+| `make logs-migrate-prod` | Просмотр логов миграций (Prod) |
+| `make logs-postgres` | Просмотр логов PostgreSQL |
+| `make logs-postgres-prod` | Просмотр логов PostgreSQL (Prod) |
+| `make logs-redis` | Просмотр логов Redis |
+| `make logs-redis-prod` | Просмотр логов Redis (Prod) |
+| `make logs-pgadmin` | Просмотр логов pgAdmin |
 
 ### Shell-доступ
 
-| Команда                     | Описание                         |
-|-----------------------------|----------------------------------|
-| `make shell`                | Консоль app-контейнера           |
-| `make shell-prod`           | Консоль app-контейнера (prod)    |
-| `make shell-node`           | Консоль Node                     |
-| `make shell-postgres`       | PostgreSQL CLI (`psql`)          |
-| `make shell-postgres-prod`  | PostgreSQL CLI (`psql`) для prod |
-| `make shell-redis`          | Redis CLI / ping                 |
-| `make shell-redis-prod`     | Redis CLI / ping для prod        |
-| `make shell-queue`          | Консоль Queue Worker             |
-| `make shell-queue-prod`     | Консоль Queue Worker (prod)      |
-| `make shell-scheduler`      | Консоль Scheduler                |
-| `make shell-scheduler-prod` | Консоль Scheduler (prod)         |
+| Команда | Описание |
+|---|---|
+| `make shell` | Войти в контейнер приложения |
+| `make shell-prod` | Войти в контейнер приложения (Prod) |
+| `make shell-node` | Войти в контейнер Node.js |
+| `make shell-queue` | Войти в контейнер очереди |
+| `make shell-queue-prod` | Войти в контейнер очереди (Prod) |
+| `make shell-scheduler` | Войти в контейнер планировщика |
+| `make shell-scheduler-prod` | Войти в контейнер планировщика (Prod) |
+| `make shell-postgres` | Подключиться к PostgreSQL CLI |
+| `make shell-postgres-prod` | Подключиться к PostgreSQL CLI (Prod) |
+| `make shell-redis` | Подключиться к Redis CLI |
+| `make shell-redis-prod` | Подключиться к Redis CLI (Prod) |
 
-### Laravel и зависимости
+### Laravel, фронтенд и миграции
 
-| Команда                                    | Описание                                      |
-|--------------------------------------------|-----------------------------------------------|
-| `make setup`                               | Полная инициализация проекта                  |
-| `make install-deps`                        | Установить Composer + NPM зависимости         |
-| `make artisan CMD="..."`                   | Любая artisan-команда                         |
-| `make composer CMD="..."`                  | Любая composer-команда                        |
-| `make composer-install`                    | `composer install`                            |
-| `make composer-update`                     | `composer update`                             |
-| `make composer-require PACKAGE=vendor/pkg` | `composer require`                            |
-| `make migrate`                             | Запустить миграции                            |
-| `make rollback`                            | Откатить миграции                             |
-| `make fresh`                               | Пересоздать БД + сиды                         |
-| `make tinker`                              | Laravel Tinker                                |
-| `make test-php`                            | PHP-тесты                                     |
-| `make test-coverage`                       | Тесты с покрытием                             |
-| `make npm-install`                         | `npm install`                                 |
-| `make npm-dev`                             | Vite dev server                               |
-| `make npm-build`                           | Production-сборка фронтенда                   |
-| `make permissions`                         | Исправить права `storage` и `bootstrap/cache` |
-| `make info`                                | Показать информацию о проекте                 |
-| `make validate`                            | Проверить HTTP-доступность сервисов           |
-
-### Swoole / Octane
-
-| Команда              | Описание                                   |
-|----------------------|--------------------------------------------|
-| `make swoole-reload` | Перезагрузить воркеры Swoole Octane        |
-| `make swoole-status` | Проверить статус Swoole Octane             |
+| Команда | Описание |
+|---|---|
+| `make composer-install` | Установить зависимости через Composer |
+| `make composer-update` | Обновить зависимости через Composer |
+| `make composer-require` | Установить пакет через Composer (make composer-require PACKAGE=vendor/package) |
+| `make composer` | Запустить команду composer (make composer CMD="outdated") |
+| `make artisan` | Запустить команду artisan (make artisan CMD="make:model Post -mc") |
+| `make tinker` | Запустить Laravel Tinker |
+| `make octane-reload` | Перезапустить процессы Octane |
+| `make npm-install` | Установить NPM зависимости |
+| `make npm-require` | Установить пакет для фронтенда (make npm-require PACKAGE=@vueuse/core) |
+| `make npm-build` | Собрать фронтенд в public/build |
+| `make npm` | Запустить команду npm (make npm CMD="outdated") |
+| `make migrate` | Запустить миграции |
+| `make migrate-status` | Показать, какие миграции выполнены |
+| `make rollback` | Откатить миграции |
+| `make fresh` | Пересоздать базу и запустить сиды |
+| `make test` | Запустить тесты Laravel (PHPUnit) |
+| `make test-coverage` | Запустить тесты с покрытием кода |
+| `make lint` | Проверить и исправить стиль кода Laravel (Pint) |
+| `make permissions` | Исправить права на storage и bootstrap/cache |
+| `make info` | Показать информацию о проекте |
+| `make validate` | Проверить доступность сервисов по HTTP |
 
 ---
 
 ## Тестирование
 
 ```bash
-make test-php
+make test           # папка tests/
 make test-coverage
+make lint           # стиль кода (Pint)
 ```
 
-Особенности тестирования:
-- По умолчанию используется основная БД, если иное не настроено в `phpunit.xml`
-- Для покрытия используется Xdebug
-- Если менялись сервисы контейнера или окружение Octane, перед тестами полезно выполнить `make swoole-reload`
+Тесты работают с SQLite в памяти (`phpunit.xml`), базу разработки они не трогают. В наборе Inertia есть ещё проверки для Vue: `make npm CMD="run check"` и `make npm CMD="run types:check"`.
 
 ---
 
 ## Production-деплой
 
-Минимальная последовательность для локальной проверки production-режима:
-
-```bash
-cp .env.production.example .env.production
-make up-prod
-make logs-prod
-```
-
-Что важно проверить перед деплоем:
-- Актуальные значения `APP_URL`, `APP_KEY`, `DB_*`, `REDIS_*`, `SWOOLE_*` в `.env.production`
-- Настройки внешнего reverse proxy / TLS-терминации, если HTTPS завершается вне контейнера
-- Доступность постоянных томов для PostgreSQL и Redis
-- Количество воркеров Swoole (`SWOOLE_WORKERS`) и лимит перезапуска (`SWOOLE_MAX_REQUESTS`)
-- Политику перезапуска и мониторинг контейнеров
+Перед деплоем проверьте:
+- `APP_KEY` создан для этого сервера и сохранён в надёжном месте: без него не расшифровать данные;
+- `APP_URL` — настоящий адрес сайта с `https://`;
+- `DB_PASSWORD` и `REDIS_PASSWORD` длинные и случайные. Пустые compose не примет;
+- `MAIL_*` заполнены, если проект отправляет письма. Значение `log` письма не отправляет;
+- `package-lock.json` добавлен в git: тогда на сервере соберутся те же версии пакетов;
+- настроены резервные копии томов `postgres-data-prod` и `storage-app-prod` (загруженные файлы).
 
 ### Dokploy
 
-Для Dokploy перенесите значения из `.env.production` в секцию **Environment -> Environment Settings** и используйте post-deployment команду уровня приложения или сервиса:
+1. Создайте сервис типа **Compose** и укажите файл `docker-compose.prod.yml`.
+2. Перенесите значения из `.env.production` в **Environment**. `APP_PORT` не нужен: порты наружу не открываются.
+3. В **Domains** выберите сервис `laravel-swoole` и порт `8000`. HTTPS и домен берёт на себя Traefik.
+4. Если на сервере несколько проектов из этого boilerplate, включите **Isolated Deployments**: имена сервисов у них одинаковые.
 
-```bash
-php artisan migrate --force && php artisan optimize:clear
-```
+Миграции запускаются при каждом деплое сами.
 
-Если используются preview/staging-окружения, для них нужны отдельные БД/Redis-инстансы или отдельные credentials.
+**Если миграция упала,** новая версия не запустится, а старая к этому моменту уже остановлена: сайт не работает до исправления. Посмотрите `make logs-migrate-prod` или логи в Dokploy, исправьте миграцию или верните прошлую версию кода и повторите деплой. Рискованную миграцию сначала проверяйте через `make up-prod`.
 
 ---
 
 ## Архитектура Docker
 
-### Схема взаимодействия
-
 ```text
-                    ┌─────────────┐
-                    │   Client    │
-                    └──────┬──────┘
-                           │ :80 / :8050
-                    ┌──────▼──────┐
-                    │   Swoole    │
-                    │ Octane HTTP │──────────┐
-                    └──────┬──────┘          │
-                           │                 │
-                 ┌─────────▼─────────┐ ┌────▼─────┐
-                 │   PostgreSQL 18   │ │ Redis 8.6│
-                 └───────────────────┘ └──────────┘
-                           │
-                 ┌─────────▼─────────┐
-                 │ Queue / Scheduler │
-                 └───────────────────┘
+                 ┌─────────────┐
+                 │   Client    │
+                 └──────┬──────┘
+                        │ :8050
+┌─────────────┐  ┌──────▼──────┐  кладёт задачи   ┌────────────┐
+│     SSR     │◄─│   Laravel   │─────────────────►│ Redis 8.12 │
+│  (Inertia,  │  │    Swoole   │                  └─────┬──────┘
+│ по желанию) │  └──────┬──────┘                        │ забирает
+└─────────────┘         │                               │ задачи
+                 ┌──────▼──────────┐              ┌─────▼──────┐
+                 │ PostgreSQL 18.7 │◄─────────────│  очередь   │
+                 └──────▲──────────┘              └────────────┘
+                        │
+              ┌─────────┴─────────┐
+       ┌──────┴──────┐     ┌──────┴──────┐
+       │   migrate   │     │ планировщик │
+       └─────────────┘     └─────────────┘
+      один раз перед
+      запуском (prod)
 ```
 
-### Ключевая идея
-
-Swoole выступает одновременно как HTTP-сервер и менеджер воркеров PHP с поддержкой coroutines. Это упрощает контейнеризацию, убирает отдельный web-server-контейнер и ускоряет обработку запросов за счет persistent workers.
+В разработке рядом работает ещё контейнер Node с Vite.
 
 ---
 
 ## Конфигурация сервисов
 
-### Swoole app
-- Основной runtime Laravel-приложения
-- В dev-режиме монтирует код проекта
-- В prod-режиме собирается как финальный immutable image
+- **Приложение** (`laravel-swoole`). Octane с Swoole: сам отвечает по HTTP, отдельный веб-сервер не нужен.
+- **Node** (`laravel-node-sw`). Только разработка: Vite. В production фронтенд собирается внутри образа.
+- **SSR** (`laravel-ssr-sw`). Только production и только если включён.
+- **Очередь и планировщик** (`laravel-queue-sw`, `laravel-scheduler-sw`). Если процесс упадёт, Docker перезапустит контейнер.
+- **Миграции** (`laravel-migrate-sw`). Только production. Статус `Exited (0)` для него нормальный.
+- **PostgreSQL.** Данные в томе `postgres-data`, в production — `postgres-data-prod`.
+- **Redis.** Кеш, сессии и очередь. Сохраняет данные на диск.
+- **pgAdmin.** Только разработка.
 
-### PostgreSQL
-- Основная реляционная БД
-- В dev-режиме проброшена на `DB_FORWARD_PORT`
+При запуске в production приложение выполняет `php artisan optimize`: запоминает настройки и маршруты, и запросы обрабатываются быстрее. Поэтому `env()` вызывайте только в файлах `config/`, а в остальном коде берите `config()`.
 
-### Redis
-- Кеш, очереди, сессии
-- В dev-режиме проброшен на `REDIS_FORWARD_PORT`
-
-### Node
-- Нужен только в development для Vite HMR
-
-### Queue Worker / Scheduler
-- Отдельные сервисы для фоновых задач Laravel
-- Запускаются как отдельные процессы в Docker Compose
-
-### pgAdmin
-- Доступен только в dev-окружении
-- Используется для администрирования PostgreSQL через браузер
-
----
-
-## Swoole / Octane особенности
-
-### Persistent workers
-Octane не пересоздает приложение на каждый запрос. Любое состояние, сохраненное в static-свойствах, singleton-объектах или глобальных переменных, может пережить предыдущий запрос.
-
-### Перезагрузка после изменений
-В dev-режиме контейнер запускается с флагом `--watch`, который автоматически перезагружает воркеры при изменении PHP-файлов. Если автоматическая перезагрузка не срабатывает, используйте:
-
-```bash
-make swoole-reload
-```
-
-### На что обратить внимание в коде
-- Не храните request-specific state в singleton-сервисах
-- Не полагайтесь на то, что static-состояние будет сбрасываться между запросами
-- Осторожно работайте с кешированными конфигами и долгоживущими подключениями
-- При диагностике проблем сначала проверяйте, воспроизводится ли ошибка после `make swoole-reload`
+**Адрес для проверки:** `/up` — Laravel запущен.
 
 ---
 
 ## Troubleshooting
 
 ### Сайт не открывается
-- Проверьте `make status`
-- Проверьте `make logs-app`
-- Убедитесь, что порт `APP_PORT` свободен
+- `make status`, затем `make logs-app`.
+- `port is already allocated` — порт занят. Поменяйте его в `.env`.
+- Подробности ошибки Laravel — в `storage/logs/laravel.log`, в production — `make logs-app-prod`.
 
-### Laravel не подключается к БД
-- Проверьте `DB_HOST=laravel-postgres-sw`
-- Проверьте `make logs-postgres`
-- Убедитесь, что в `.env` выбран `DB_CONNECTION=pgsql`
+### Страница без стилей, или правки фронтенда не видны
+- `make logs-node`. После установки пакетов — `make npm-install`.
+- Остался файл `public/hot`, хотя Vite не работает: запустите `make up` или удалите файл.
 
-### Redis недоступен
-- Проверьте `REDIS_HOST=laravel-redis-sw`
-- Проверьте `make logs-redis`
-- Если задан пароль, убедитесь, что он совпадает в `.env` и compose
+### `php: not found` или `Error generating types` при сборке
+Сборка идёт не в контейнере, а на компьютере без PHP. Выполните `make npm-build`.
 
-### Изменения в PHP-коде не применяются
-- Выполните `make swoole-reload`
-- Проверьте `make swoole-status`
-- Если проблема остается, проверьте `make logs-app`
+### `password authentication failed`
+PostgreSQL запоминает пароль при первом запуске. Если поменяли `DB_PASSWORD` позже, верните прежний или удалите данные: `make clean`, затем `make setup`.
 
-### Vite HMR не работает
-- Проверьте `make logs-node`
-- Убедитесь, что порт `5173` свободен
-- Проверьте, что frontend использует Vite и зависимости установлены
+### `NOAUTH Authentication required`
+Пароль Redis в `.env` поменялся, а контейнер остался старый: `make up`.
 
-### Ошибки прав доступа
-- Выполните:
+### Задачи не выполняются
+`make logs-queue`. В production очередь помнит старый код до перезапуска, при деплое она перезапускается сама.
 
-```bash
-make permissions
-```
+### `relation "..." does not exist`
+Миграции не выполнены: `make migrate`.
+
+### Нет прав на запись в `storage`
+`make permissions`.
+
+### Правка кода не видна
+В разработке такого быть не должно. Перезапустите процессы: `make octane-reload`.
+
+### Загрузка файла отдаёт 413
+Запрос больше 20 МБ. Поднимите предел в `php.ini` и `php.prod.ini` (`upload_max_filesize`, `post_max_size`) и в `config/octane.php` (`package_max_length`).

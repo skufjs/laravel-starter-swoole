@@ -1,67 +1,117 @@
+# Разработка. Настройки берутся из .env
+
+x-laravel-env: &laravel-env
+  APP_BASE_PATH: /var/www/laravel
+  XDEBUG_MODE: ${XDEBUG_MODE:-off}
+  XDEBUG_START: ${XDEBUG_START:-no}
+  XDEBUG_CLIENT_HOST: ${XDEBUG_CLIENT_HOST:-host.docker.internal}
+
 services:
-  # Основной контейнер Laravel Octane + Swoole
+  # Приложение Laravel (Octane): само отвечает на HTTP-запросы и держит код в памяти.
+  # Здесь worker перезапускается после каждого запроса, поэтому правки видны сразу
   laravel-swoole:
     build:
       context: .
-      dockerfile: docker/php.Dockerfile
+      dockerfile: docker/Dockerfile
       target: development
-      args:
-        INSTALL_XDEBUG: "true"
     image: laravel-swoole:dev
     pull_policy: never
     container_name: laravel-swoole
     restart: unless-stopped
-    working_dir: /var/www/laravel
+    environment:
+      <<: *laravel-env
+    command: [ "php", "artisan", "octane:start", "--server=swoole", "--host=0.0.0.0", "--port=8000", "--workers=2", "--max-requests=1" ]
     volumes:
       - .:/var/www/laravel
     ports:
       - "${APP_PORT:-8050}:8000"
-    environment:
-      APP_BASE_PATH: ${APP_BASE_PATH:-/var/www/laravel}
-      XDEBUG_MODE: ${XDEBUG_MODE:-off}
-      XDEBUG_START: ${XDEBUG_START:-no}
-      XDEBUG_CLIENT_HOST: ${XDEBUG_CLIENT_HOST:-host.docker.internal}
-      SWOOLE_WORKERS: ${SWOOLE_WORKERS:-2}
-      SWOOLE_TASK_WORKERS: ${SWOOLE_TASK_WORKERS:-2}
-      SWOOLE_MAX_REQUESTS: ${SWOOLE_MAX_REQUESTS:-250}
     networks:
       - laravel-swoole-network
+    depends_on:
+      laravel-postgres-sw:
+        condition: service_healthy
+      laravel-redis-sw:
+        condition: service_healthy
     healthcheck:
-      test: [ "CMD-SHELL", "curl --silent --show-error --fail --max-time 3 --noproxy '*' http://127.0.0.1:8000/up >/dev/null" ]
+      test: [ "CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:8000/up" ]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 15s
+      start_period: 30s
 
-  # Node.js для сборки фронтенда и Hot Module Replacement (HMR)
+  # Node.js: собирает фронтенд и сразу показывает правки в браузере (Vite, HMR).
+  # PHP внутри нужен плагинам Vite, которые вызывают artisan: например, Wayfinder в Inertia
   laravel-node-sw:
-    image: node:24-alpine
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: node
+    image: laravel-node-sw:dev
+    pull_policy: never
     container_name: laravel-node-sw
+    init: true
     restart: unless-stopped
-    working_dir: /var/www/laravel
+    environment:
+      # Vite слушает все адреса, а браузеру сообщает localhost
+      LARAVEL_SAIL: 1
+      VITE_PORT: ${VITE_PORT:-5173}
+      # С этим именем к Vite обращается Laravel при SSR в разработке
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: laravel-node-sw
     volumes:
       - .:/var/www/laravel
-      - node_modules:/var/www/laravel/node_modules
-    command: >
-      sh -lc '
-        # Установка зависимостей, если они отсутствуют
-        if [ -f package-lock.json ]; then
-          npm ci;
-        else
-          npm install;
-        fi;
-
-        # Запуск Vite в режиме разработки
-        npm run dev -- --host 0.0.0.0 --port 5173
-      '
+      - node-modules:/var/www/laravel/node_modules
     ports:
-      - "5173:5173"
+      - "127.0.0.1:${VITE_PORT:-5173}:${VITE_PORT:-5173}"
     networks:
       - laravel-swoole-network
+    healthcheck:
+      test: [ "CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.VITE_PORT + '/@vite/client').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  # Очередь — фоновые задачи. queue:listen сам замечает правки кода
+  laravel-queue-sw:
+    image: laravel-swoole:dev
+    pull_policy: never
+    container_name: laravel-queue-sw
+    init: true
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    environment:
+      <<: *laravel-env
+    volumes:
+      - .:/var/www/laravel
+    command: [ "php", "artisan", "queue:listen", "--tries=1" ]
+    networks:
+      - laravel-swoole-network
+    depends_on:
+      laravel-swoole:
+        condition: service_healthy
+
+  # Планировщик — задачи по расписанию
+  laravel-scheduler-sw:
+    image: laravel-swoole:dev
+    pull_policy: never
+    container_name: laravel-scheduler-sw
+    init: true
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    environment:
+      <<: *laravel-env
+    volumes:
+      - .:/var/www/laravel
+    command: [ "php", "artisan", "schedule:work" ]
+    networks:
+      - laravel-swoole-network
+    depends_on:
+      laravel-swoole:
+        condition: service_healthy
 
   # База данных PostgreSQL
   laravel-postgres-sw:
-    image: postgres:18.2-alpine
+    image: postgres:18.7-alpine
     container_name: laravel-postgres-sw
     restart: unless-stopped
     environment:
@@ -73,7 +123,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql
     ports:
-      - "${DB_FORWARD_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_FORWARD_PORT:-5432}:5432"
     networks:
       - laravel-swoole-network
     healthcheck:
@@ -83,89 +133,45 @@ services:
       retries: 5
       start_period: 20s
 
-  # Хранилище данных Redis
+  # Redis — кеш, сессии и очередь
   laravel-redis-sw:
-    image: redis:8.6-alpine
+    image: redis:8.12.2-alpine
     container_name: laravel-redis-sw
     restart: unless-stopped
     command: [ "redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-}" ]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-}
     volumes:
       - redis-data:/data
     ports:
-      - "${REDIS_FORWARD_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_FORWARD_PORT:-6379}:6379"
     networks:
       - laravel-swoole-network
     healthcheck:
-      test: [ "CMD", "sh", "-c", "redis-cli -a \"${REDIS_PASSWORD:-}\" ping || redis-cli ping" ]
+      test: [ "CMD-SHELL", "redis-cli ping | grep -q PONG" ]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
 
-  # Queue Worker — обработка очередей Laravel (dev)
-  laravel-queue-sw:
-    image: laravel-swoole:dev
-    container_name: laravel-queue-sw
-    pull_policy: never
-    restart: unless-stopped
-    working_dir: /var/www/laravel
-    volumes:
-      - .:/var/www/laravel
-    command: [ "php", "artisan", "queue:work", "--sleep=1", "--tries=1" ]
-    networks:
-      - laravel-swoole-network
-    depends_on:
-      laravel-swoole:
-        condition: service_started
-      laravel-postgres-sw:
-        condition: service_healthy
-      laravel-redis-sw:
-        condition: service_healthy
-    healthcheck:
-      test: [ "CMD-SHELL", "ps aux | grep -v grep | grep 'queue:work' >/dev/null || exit 1" ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-  # Scheduler — планировщик задач Laravel (dev)
-  laravel-scheduler-sw:
-    image: laravel-swoole:dev
-    container_name: laravel-scheduler-sw
-    pull_policy: never
-    restart: unless-stopped
-    working_dir: /var/www/laravel
-    volumes:
-      - .:/var/www/laravel
-    command: [ "php", "artisan", "schedule:work" ]
-    networks:
-      - laravel-swoole-network
-    depends_on:
-      laravel-swoole:
-        condition: service_started
-      laravel-postgres-sw:
-        condition: service_healthy
-      laravel-redis-sw:
-        condition: service_healthy
-
   # Только для разработки: интерфейс управления БД (pgAdmin)
   laravel-pgadmin-sw:
-    image: dpage/pgadmin4:latest
+    image: dpage/pgadmin4:9.20
     container_name: laravel-pgadmin-sw
     restart: unless-stopped
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
     ports:
-      - "${PGADMIN_PORT:-8080}:80"
+      - "127.0.0.1:${PGADMIN_PORT:-8080}:80"
     networks:
       - laravel-swoole-network
     healthcheck:
-      test: [ "CMD", "wget", "-q", "-O", "-", "http://localhost/" ]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/misc/ping" ]
       interval: 15s
       timeout: 10s
       retries: 5
-      start_period: 10s
+      start_period: 30s
     depends_on:
       laravel-postgres-sw:
         condition: service_healthy
@@ -173,7 +179,7 @@ services:
 volumes:
   postgres-data:
   redis-data:
-  node_modules:
+  node-modules:
 
 networks:
   laravel-swoole-network:
